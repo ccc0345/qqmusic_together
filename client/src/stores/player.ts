@@ -18,6 +18,13 @@ export const usePlayerStore = defineStore('player', () => {
   const currentIndex = ref(0)
   const currentListType = ref<'favorites' | 'history' | 'default'>('favorites')
 
+  // 非响应式：音频元素引用（跨页面持久存在）
+  let audioElement: HTMLAudioElement | null = null
+
+  // AI 主动触发冷却时间（毫秒）
+  const AI_TRIGGER_COOLDOWN = 60000
+  let lastAiTriggerTime = 0
+
   const currentLyric = computed(() => {
     if (currentLyricIndex.value >= 0) {
       return lyrics.value[currentLyricIndex.value]?.text || ''
@@ -313,9 +320,13 @@ export const usePlayerStore = defineStore('player', () => {
 
   const checkLyricTrigger = () => {
     if (!currentSong.value || !isPlaying.value) return
-    
+
+    const now = Date.now()
+    if (now - lastAiTriggerTime < AI_TRIGGER_COOLDOWN) return
+
     const line = lyrics.value[currentLyricIndex.value]
-    if (line && Math.random() > 0.7) {
+    if (line) {
+      lastAiTriggerTime = now
       setTimeout(async () => {
         await triggerAiResponse(line.text)
       }, 1000)
@@ -375,8 +386,62 @@ export const usePlayerStore = defineStore('player', () => {
     isChatOpen.value = !isChatOpen.value
   }
 
+  // 设置音频元素（由 App.vue 在挂载时调用）
+  const setAudioElement = (el: HTMLAudioElement | null) => {
+    audioElement = el
+  }
+
+  // 播放中标志（防止重复调用 play() 导致 AbortError）
+  let isPlayRequestPending = false
+
+  // 播放音频
+  const play = async () => {
+    if (!audioElement) return
+    // 仅用请求锁防抖，不依赖 isPlaying（因为 playSong 会提前设 isPlaying=true）
+    if (isPlayRequestPending) return
+    isPlayRequestPending = true
+    try {
+      // 如果已经在播放，无需重复调用
+      if (!audioElement.paused) {
+        isPlaying.value = true
+        return
+      }
+      await audioElement.play()
+      isPlaying.value = true
+    } catch (e: any) {
+      // AbortError 是 play() 被 pause() 打断，属于正常竞态，忽略即可
+      if (e?.name === 'AbortError') {
+        console.log('播放请求被打断（正常现象）')
+      } else {
+        console.error('播放失败:', e)
+      }
+    } finally {
+      isPlayRequestPending = false
+    }
+  }
+
+  // 暂停音频
+  const pause = () => {
+    if (!audioElement) return
+    isPlayRequestPending = false
+    audioElement.pause()
+    isPlaying.value = false
+  }
+
+  // 跳转到指定时间
+  const seek = (time: number) => {
+    if (audioElement) {
+      audioElement.currentTime = time
+      currentTime.value = time
+    }
+  }
+
   const togglePlay = () => {
-    isPlaying.value = !isPlaying.value
+    if (isPlaying.value) {
+      pause()
+    } else {
+      play()
+    }
   }
 
   const setDuration = (time: number) => {
@@ -419,6 +484,10 @@ export const usePlayerStore = defineStore('player', () => {
     currentListType,
     playSong,
     togglePlay,
+    play,
+    pause,
+    seek,
+    setAudioElement,
     setDuration,
     updateCurrentTime,
     setVolume,

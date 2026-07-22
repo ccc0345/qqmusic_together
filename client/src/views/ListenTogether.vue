@@ -21,7 +21,6 @@ const route = useRoute()
 const router = useRouter()
 const playerStore = usePlayerStore()
 
-const audioRef = ref<HTMLAudioElement | null>(null)
 const lyricsContainer = ref<HTMLElement | null>(null)
 const chatInput = ref('')
 const isLiked = ref(false)
@@ -112,8 +111,7 @@ const handleNext = async () => {
   if (playerStore.currentSong?.url) {
     await nextTick()
     setTimeout(() => {
-      playerStore.isPlaying = true
-      audioRef.value?.play().catch(() => {})
+      playerStore.play()
     }, 1200)
   }
 }
@@ -123,13 +121,19 @@ const handlePrev = async () => {
   if (playerStore.currentSong?.url) {
     await nextTick()
     setTimeout(() => {
-      playerStore.isPlaying = true
-      audioRef.value?.play().catch(() => {})
+      playerStore.play()
     }, 1200)
   }
 }
 
 const isPlaylistOpen = ref(false)
+
+// 纯歌词模式：点击唱片切换，隐藏唱片区域只显示歌词
+const lyricsOnlyMode = ref(false)
+
+const toggleRecordView = () => {
+  lyricsOnlyMode.value = !lyricsOnlyMode.value
+}
 
 const togglePlayList = () => {
   isPlaylistOpen.value = !isPlaylistOpen.value
@@ -146,81 +150,13 @@ const handlePlay = async () => {
     ElMessage.warning('无法获取播放链接，请先登录QQ音乐账号')
     return
   }
-  if (audioRef.value) {
-    if (playerStore.isPlaying) {
-      audioRef.value.pause()
-      playerStore.togglePlay()
-    } else {
-      await unlockAudio()
-      audioRef.value.play().catch(e => {
-        console.error('播放失败:', e)
-        if (e?.name === 'NotAllowedError') {
-          ElMessage.warning('请先点击页面解锁音频播放')
-        } else {
-          ElMessage.error('播放失败，请检查网络或登录状态')
-        }
-      })
-      playerStore.togglePlay()
-    }
-  }
-}
-
-const isAudioUnlocked = ref(false)
-
-const unlockAudio = async () => {
-  if (isAudioUnlocked.value) return
-  try {
-    if (audioRef.value) {
-      await audioRef.value.play().catch(() => {})
-    }
-    isAudioUnlocked.value = true
-  } catch {
-    isAudioUnlocked.value = false
-  }
-}
-
-let handleFirstInteraction: () => void
-
-
-
-const handleTimeUpdate = () => {
-  if (audioRef.value) {
-    playerStore.updateCurrentTime(audioRef.value.currentTime)
-  }
-}
-
-const handleLoadedMetadata = () => {
-  if (audioRef.value) {
-    playerStore.setDuration(audioRef.value.duration)
-  }
-}
-
-const handleEnded = () => {
-  if (playerStore.playMode === 'loop') {
-    if (audioRef.value) {
-      audioRef.value.currentTime = 0
-      audioRef.value.play().catch(() => {})
-    }
-  } else {
-    playerStore.nextSong()
-  }
-}
-
-const handleAudioPlay = () => {
-  playerStore.isPlaying = true
-}
-
-const handleAudioPause = () => {
-  playerStore.isPlaying = false
+  playerStore.togglePlay()
 }
 
 const handleSeekInput = (event: Event) => {
   const target = event.target as HTMLInputElement
   const time = parseFloat(target.value)
-  if (audioRef.value) {
-    audioRef.value.currentTime = time
-    playerStore.updateCurrentTime(time)
-  }
+  playerStore.seek(time)
 }
 
 const scrollToCurrentLyric = () => {
@@ -256,11 +192,13 @@ const toggleLike = () => {
     if (!exists) {
       favorites.push(playerStore.currentSong)
       localStorage.setItem('favorites', JSON.stringify(favorites))
+      loadPlaylists()
       ElMessage.success('已收藏到我的歌单')
     }
   } else {
     const filtered = favorites.filter((f: Song) => f.songmid !== playerStore.currentSong?.songmid)
     localStorage.setItem('favorites', JSON.stringify(filtered))
+    loadPlaylists()
     ElMessage.info('已取消收藏')
   }
 }
@@ -271,24 +209,6 @@ const toggleChatPanel = () => {
 
 watch(() => playerStore.currentLyricIndex, () => {
   scrollToCurrentLyric()
-})
-
-watch(() => playerStore.currentSong?.url, async (newUrl, oldUrl) => {
-  if (newUrl && newUrl !== oldUrl) {
-    await nextTick()
-    if (audioRef.value && playerStore.isPlaying) {
-      audioRef.value.load()
-      audioRef.value.addEventListener('canplaythrough', () => {
-        audioRef.value?.play().catch(() => {})
-      }, { once: true })
-      setTimeout(() => {
-        const audio = audioRef.value
-        if (audio && audio.readyState >= 4) {
-          audio.play().catch(() => {})
-        }
-      }, 1500)
-    }
-  }
 })
 
 watch(() => playerStore.isChatOpen, (isOpen) => {
@@ -355,17 +275,6 @@ onMounted(async () => {
     }
   }, 1000)
 
-  handleFirstInteraction = () => {
-    unlockAudio()
-    document.removeEventListener('click', handleFirstInteraction)
-    document.removeEventListener('touchstart', handleFirstInteraction)
-    document.removeEventListener('keydown', handleFirstInteraction)
-  }
-
-  document.addEventListener('click', handleFirstInteraction)
-  document.addEventListener('touchstart', handleFirstInteraction)
-  document.addEventListener('keydown', handleFirstInteraction)
-
   loadPlaylists()
 })
 
@@ -373,26 +282,11 @@ onUnmounted(() => {
   if (listenTimer) {
     clearInterval(listenTimer)
   }
-  document.removeEventListener('click', handleFirstInteraction)
-  document.removeEventListener('touchstart', handleFirstInteraction)
-  document.removeEventListener('keydown', handleFirstInteraction)
 })
 </script>
 
 <template>
   <div class="listen-container">
-    <audio
-      ref="audioRef"
-      :key="playerStore.currentSong?.url || 'no-url'"
-      :src="playerStore.currentSong?.url"
-      @timeupdate="handleTimeUpdate"
-      @loadedmetadata="handleLoadedMetadata"
-      @ended="handleEnded"
-      @play="handleAudioPlay"
-      @pause="handleAudioPause"
-      preload="auto"
-    />
-
     <header class="listen-header">
       <button class="back-btn" @click="router.push('/')">
         <ArrowLeft />
@@ -403,9 +297,37 @@ onUnmounted(() => {
       </button>
     </header>
 
-    <main class="listen-main">
-      <div class="record-section">
-        <div class="record-container">
+    <main class="listen-main" :class="{ 'lyrics-only': lyricsOnlyMode }">
+      <!-- 纯歌词模式：顶部信息栏（时长+头像+歌名作者） -->
+      <div v-if="lyricsOnlyMode" class="lyrics-only-top">
+        <div class="lyrics-only-song">
+          <h2 class="song-title">{{ playerStore.currentSong?.songname }}</h2>
+          <p class="song-artist">{{ playerStore.currentSong?.singer.map(s => s.singername).join(', ') }}</p>
+        </div>
+        <div class="lyrics-only-meta">
+          <div class="listen-duration">{{ formattedListenTime }}</div>
+          <div class="avatars-section compact">
+            <div class="avatar-item user-avatar">
+              <div class="avatar-circle" :style="{ backgroundImage: userInfo?.avatar ? `url(${userInfo.avatar})` : undefined }">
+                <span v-if="!userInfo?.avatar">{{ userInfo?.name || '我' }}</span>
+              </div>
+            </div>
+            <div class="connection-line">
+              <span class="connect-dot"></span>
+              <span class="connect-dot"></span>
+              <span class="connect-dot"></span>
+            </div>
+            <div class="avatar-item ai-avatar">
+              <div class="avatar-circle" :style="{ backgroundImage: aiInfo?.avatar ? `url(${aiInfo.avatar})` : undefined }">
+                <span v-if="!aiInfo?.avatar">{{ aiInfo?.name || 'AI' }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="!lyricsOnlyMode" class="record-section">
+        <div class="record-container" @click="toggleRecordView">
           <div class="record-outer">
             <div class="record-inner" :class="{ spinning: playerStore.isPlaying }">
               <div class="cover-image" :style="playerStore.currentSong?.cover ? { backgroundImage: `url(${playerStore.currentSong.cover})` } : {}">
@@ -419,8 +341,6 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
-
-
 
         <div class="listen-duration">
           已经一起听{{ formattedListenTime }}
@@ -447,18 +367,12 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="song-info-section">
+      <div v-if="!lyricsOnlyMode" class="song-info-section">
         <h2 class="song-title">{{ playerStore.currentSong?.songname }}</h2>
         <p class="song-artist">{{ playerStore.currentSong?.singer.map(s => s.singername).join(', ') }}</p>
-        
-        <div class="tags-row">
-          <span class="tag">HQ</span>
-          <span class="tag">VIP</span>
-          <span class="tag">原声</span>
-        </div>
       </div>
 
-      <div class="lyrics-section" ref="lyricsContainer">
+      <div class="lyrics-section" :class="{ 'lyrics-expanded': lyricsOnlyMode }" ref="lyricsContainer" @click="lyricsOnlyMode ? toggleRecordView() : undefined">
         <div v-if="playerStore.lyrics.length === 0" class="no-lyrics">
           <p>暂无歌词</p>
         </div>
@@ -899,21 +813,6 @@ onUnmounted(() => {
   margin-bottom: 15px;
 }
 
-.tags-row {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.tag {
-  padding: 4px 12px;
-  background: rgba(0, 0, 0, 0.06);
-  border-radius: 12px;
-  font-size: 12px;
-  color: #666;
-}
-
 .lyrics-section {
   width: 100%;
   max-width: 320px;
@@ -921,6 +820,65 @@ onUnmounted(() => {
   overflow-y: auto;
   text-align: center;
   position: relative;
+  transition: height 0.3s ease, max-width 0.3s ease;
+}
+
+.lyrics-section.lyrics-expanded {
+  height: calc(100vh - 220px);
+  max-width: 500px;
+  flex: 1;
+}
+
+/* 纯歌词模式：顶部信息栏 */
+.lyrics-only-top {
+  width: 100%;
+  max-width: 500px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px 16px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  margin-bottom: 16px;
+}
+
+.lyrics-only-song {
+  text-align: center;
+}
+
+.lyrics-only-song .song-title {
+  font-size: 20px;
+  margin-bottom: 4px;
+}
+
+.lyrics-only-song .song-artist {
+  font-size: 13px;
+  margin-bottom: 0;
+}
+
+.lyrics-only-meta {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.avatars-section.compact {
+  gap: 10px;
+}
+
+.avatars-section.compact .avatar-circle {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+}
+
+.avatars-section.compact .connect-dot {
+  width: 5px;
+  height: 5px;
+}
+
+.record-container {
+  cursor: pointer;
 }
 
 .lyrics-section::-webkit-scrollbar {
@@ -1546,6 +1504,61 @@ onUnmounted(() => {
   
   .control-buttons {
     gap: 20px;
+  }
+
+  /* 纯歌词模式手机适配 */
+  .lyrics-only-top {
+    padding: 8px 12px 12px;
+    gap: 8px;
+  }
+
+  .lyrics-only-song .song-title {
+    font-size: 18px;
+  }
+
+  .lyrics-only-song .song-artist {
+    font-size: 12px;
+  }
+
+  .lyrics-only-meta {
+    gap: 12px;
+  }
+
+  .lyrics-section.lyrics-expanded {
+    /* 减去顶部信息栏和底部播放控制的高度 */
+    height: calc(100vh - 260px);
+    max-width: 100%;
+  }
+
+  .lyric-line.active {
+    font-size: 18px;
+  }
+}
+
+@media (max-width: 360px) {
+  .record-outer {
+    width: 200px;
+    height: 200px;
+  }
+  
+  .record-inner {
+    width: 140px;
+    height: 140px;
+  }
+
+  .control-buttons {
+    gap: 15px;
+  }
+
+  .avatars-section.compact .avatar-circle {
+    width: 28px;
+    height: 28px;
+    font-size: 10px;
+  }
+
+  .listen-duration {
+    font-size: 11px;
+    padding: 4px 8px;
   }
 }
 </style>

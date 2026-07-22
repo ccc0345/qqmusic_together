@@ -189,10 +189,10 @@ router.get('/api/song/url', async (ctx) => {
       console.log('使用128k版本:', midurlinfo.opi128kurl)
       url = midurlinfo.opi128kurl
       resultCode = 0
-    } else if (vkey && filename) {
-      console.log('生成URL:', sip + filename + '?guid=358840384&vkey=' + vkey + '&uin=' + uin + '&fromtag=3')
-      url = sip + filename + '?guid=358840384&vkey=' + vkey + '&uin=' + uin + '&fromtag=3'
-      resultCode = 0
+    } else {
+      // purl 为空且无降级URL：说明 cookie 缺少权限字段（如 qm_keyst）
+      // 不使用 testfile 的 vkey 拼接（vkey 与 filename 不匹配会导致 403）
+      console.log('purl 为空，cookie 权限不足 (result:', resultCode, ')，跳到降级方法')
     }
 
     if (!url || resultCode !== 0) {

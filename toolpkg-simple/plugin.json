@@ -1,0 +1,10 @@
+{
+  "name": "qqmusic-together",
+  "version": "1.0.0",
+  "title": "QQ音乐一起听",
+  "description": "与AI一起听QQ音乐",
+  "author": "QQMusic Together",
+  "type": "skill",
+  "main": "web/index.html",
+  "icon": "web/assets/logo.png"
+}
