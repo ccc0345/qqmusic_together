@@ -1,0 +1,12 @@
+{
+  "name": "QQ音乐一起听",
+  "version": "1.0.0",
+  "description": "与AI一起听QQ音乐，支持歌词显示、收藏歌单、历史记录、每日推荐",
+  "author": "QQMusic Together",
+  "type": "web",
+  "main": "web/index.html",
+  "permissions": ["network", "storage"],
+  "platform": "all",
+  "apiVersion": "1.0",
+  "settings": []
+}
